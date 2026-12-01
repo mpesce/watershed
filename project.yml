@@ -1,0 +1,84 @@
+# XcodeGen spec. Generate the Xcode project with:  xcodegen generate
+name: Watershed
+options:
+  bundleIdPrefix: com.mpesce
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    DEVELOPMENT_TEAM: NSWYMK456D   # "Personal Team" (free account); change in Xcode if needed
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+packages:
+  WatershedCore:
+    path: Packages/WatershedCore
+
+schemes:
+  Watershed:
+    build:
+      targets:
+        Watershed: all
+    run:
+      # MLX's C++ is ~1.75x slower at decode when built for Debug, so Run
+      # uses Release. Switch to Debug here when stepping through code.
+      config: Release
+    profile:
+      config: Release
+    archive:
+      config: Release
+
+targets:
+  Watershed:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
+      # The text-only model (≈4.2 GB), copied into the app bundle as a folder.
+      # Produce it with scripts/fetch_model.sh.
+      - path: Model/Bonsai-27B-1bit
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: WatershedCore
+        product: WatershedCore
+    entitlements:
+      path: App/Watershed.entitlements
+      properties:
+        # Lets the app use more of the phone's RAM than the default per-app
+        # limit. Reported to work with free Personal Team signing via Xcode.
+        com.apple.developer.kernel.increased-memory-limit: true
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Watershed
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSLocalNetworkUsageDescription: >-
+          Watershed serves an OpenAI-compatible API on port 33327 to other
+          devices on your local network.
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mpesce.watershed
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: YES
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: YES

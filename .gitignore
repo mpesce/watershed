@@ -1,0 +1,20 @@
+# Model weights are multi-GB; regenerate with scripts/fetch_model.sh
+/Model/*
+!/Model/README.md
+/.model-download/
+
+# Xcode / SwiftPM
+/Watershed.xcodeproj/
+build/
+DerivedData/
+.build/
+.swiftpm/
+*.xcuserstate
+xcuserdata/
+
+.DS_Store
+__pycache__/
+
+# Vendored mlx-swift fork; recreate with scripts/fetch_deps.sh
+/Vendor/
+*.profraw
