@@ -128,10 +128,34 @@ Ways to run, fastest loop first:
 
 Unit tests: `cd Packages/WatershedCore && xcodebuild test -scheme WatershedCore-Package -destination 'platform=macOS'`.
 
+## TestFlight
+
+Not yet uploaded. What's in place, and what's still needed:
+
+- **Done in the project:** app icon (`App/Assets.xcassets`, a placeholder wave drawn by
+  `scripts/make_icon.swift`), privacy manifest (`App/PrivacyInfo.xcprivacy`: no tracking, no
+  data collected; declares the UserDefaults, system-uptime and disk-space APIs found in the
+  binary), `ITSAppUsesNonExemptEncryption = NO` (plain HTTP, no export-compliance questions).
+- **Needed:** a paid Apple Developer Program team (the free Personal Team can't upload), and an
+  app record in App Store Connect for `com.mpesce.watershed` (the store name must be unique; the
+  home-screen name can stay "Watershed"). The increased-memory-limit capability is registered
+  on the App ID by automatic signing; without it the model can't load.
+- **Upload:** `TEAM_ID=<team> scripts/testflight.sh` archives a Release build with a timestamp
+  build number and uploads it, signing in through Xcode's account or an App Store Connect API
+  key (`ASC_KEY_ID`, `ASC_ISSUER_ID`). `--validate` exports an .ipa and validates it without
+  uploading. Or use Xcode: Product → Archive → Distribute App.
+- **Size risk:** the app is 4.27 GB (3.98 GiB), almost all model. App Store Connect's limit is
+  "4 GB" uncompressed: under it if that means GiB, over it if decimal. If the upload is
+  rejected, the fallback is shipping the model as an Apple-hosted Background Assets pack
+  (downloaded by the App Store at install time; iOS 26+).
+- Internal testers (up to 100 App Store Connect users) need no review; external testers need
+  Beta App Review. Builds expire after 90 days.
+
 ## Layout
 
 ```
-App/                          SwiftUI app (status screen, foreground/background handling)
+App/                          SwiftUI app (status screen, foreground/background handling),
+                              app icon, privacy manifest
 Packages/WatershedCore/       engine + HTTP server (shared by app and Mac CLI)
   Sources/WatershedCore/
     InferenceEngine.swift     model loading, request queue, prompt cache, memory budget
@@ -140,6 +164,7 @@ Packages/WatershedCore/       engine + HTTP server (shared by app and Mac CLI)
     OpenAITypes.swift         request/response Codable types
     StreamFilters.swift       <think> splitting, stop sequences
   Sources/watershed-cli/      Mac test harness
-scripts/                      fetch_deps.sh, fetch_model.sh, strip_vision.py
+scripts/                      fetch_deps.sh, fetch_model.sh, strip_vision.py,
+                              make_icon.swift, testflight.sh
 project.yml                   XcodeGen spec
 ```

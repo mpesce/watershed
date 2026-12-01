@@ -8,7 +8,9 @@ options:
 
 settings:
   base:
-    DEVELOPMENT_TEAM: NSWYMK456D   # "Personal Team" (free account); change in Xcode if needed
+    # "Personal Team" (free account): fine for running on your own devices.
+    # TestFlight needs a paid team; scripts/testflight.sh overrides this with TEAM_ID.
+    DEVELOPMENT_TEAM: NSWYMK456D
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.1.0"
@@ -78,6 +80,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.mpesce.watershed
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
+        # Placeholder icon drawn by scripts/make_icon.swift.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: YES
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
         GENERATE_INFOPLIST_FILE: NO
