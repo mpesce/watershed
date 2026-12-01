@@ -45,8 +45,8 @@ final class AppModel {
         didSet { apiKeyBox.set(apiKey) }
     }
 
-    /// 4-bit KV cache: fits the full 32K context on an iPhone (8-bit fits
-    /// ~27K) at a small cost in precision and long-prompt speed. Persisted
+    /// 4-bit KV cache: fits 43K tokens of context on an iPhone 18 Pro (8-bit
+    /// fits 26.6K) at a small cost in precision. Persisted
     /// under "kvBits", which makeEngineConfig reads at the next launch.
     var fourBitKV: Bool {
         didSet {

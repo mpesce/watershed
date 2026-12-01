@@ -86,7 +86,7 @@ struct ContentView: View {
                     Text("Settings")
                 } footer: {
                     Text(
-                        "4-bit KV fits the full 32K context on iPhone (8-bit fits about 27K), slightly less precise. If an API key is set, clients must send \"Authorization: Bearer <key>\"."
+                        "4-bit KV fits about 43K tokens of context on iPhone 18 Pro (8-bit about 26K), slightly less precise. If an API key is set, clients must send \"Authorization: Bearer <key>\"."
                     )
                 }
 

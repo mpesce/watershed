@@ -16,8 +16,11 @@ public struct EngineConfig: Sendable {
     public var modelDirectory: URL
     /// Name reported by /v1/models and echoed in responses.
     public var modelID = "bonsai-27b-1bit"
-    /// Maximum prompt + completion tokens per request.
-    public var contextLength = 32_768
+    /// Ceiling on prompt + completion tokens per request. On iOS the memory
+    /// budget (`capContextToMemory`) usually sets a lower limit: 26,624 on an
+    /// iPhone 18 Pro with 8-bit KV, 43,008 with 4-bit. The model itself was
+    /// trained to 262K.
+    public var contextLength = 65_536
     /// Quantise the attention KV cache (nil = fp16). 8-bit halves the KV
     /// memory with negligible quality loss; only 16 of the 64 layers have one.
     public var kvBits: Int? = 8
@@ -196,8 +199,8 @@ public actor InferenceEngine {
 
     /// Change the KV cache precision for later requests, after any request in
     /// flight. Drops the prompt cache (its layers use the old precision) and
-    /// recomputes the context limit: on an iPhone 18 Pro, 8-bit fits ~27K
-    /// tokens and 4-bit the full 32K.
+    /// recomputes the context limit: on an iPhone 18 Pro, 8-bit fits 26,624
+    /// tokens and 4-bit 43,008.
     public func setKVBits(_ bits: Int?) async {
         guard bits != kvBits else { return }
         await gate.acquire()
@@ -686,6 +689,8 @@ actor AsyncGate {
 /// - 256 MiB MLX cache: weights + 832 MiB + 41.2 KiB/token (fit within 0.03 GiB)
 /// - 64 MiB MLX cache: 0.09–0.14 GiB lower; weights + 730–760 MiB + 41.2 KiB/token
 ///   (27.2K tokens peaked at 5.67 and 5.73 GiB in two runs; 4-bit KV: 5.29)
+/// - 4-bit KV, 64 MiB cache: 32.3K tokens peaked at 5.47 GiB, 41.9K at 5.75 GiB
+///   (0.04 GiB above this model's prediction, well inside `safetyBytes`)
 /// `fixedOverheadBytes + cacheLimitBytes` covers both; samples can miss
 /// short spikes, which `safetyBytes` absorbs.
 public enum ContextBudget {

@@ -135,10 +135,22 @@ struct ContextBudgetTests {
         #expect(peak < 6 * gib - (256 << 20))
     }
 
-    @Test func fourBitKVFitsFullContextOnIPhone() {
+    @Test func fourBitKVFitsAboutFortyThreeThousandTokensOnIPhone() {
         let tokens = ContextBudget.maxTokens(
             limitBytes: 6 * gib, modelBytes: weights, cacheLimitBytes: 64 << 20, kvBits: 4)
-        #expect(tokens >= 32_768)
+        #expect(tokens >= 41_984 && tokens <= 44_032)
+        // Measured: 41,909 tokens peaked at 5.75 GiB; extrapolate at 4-bit's per-token cost.
+        let peak = Int(5.75 * Double(gib)) + (tokens - 41_909) * (18_432 + 8192)
+        #expect(peak < 6 * gib - (128 << 20))
+    }
+
+    @Test func defaultCeilingDoesNotHideTheMemoryBudget() {
+        // The configured ceiling must sit above what the iPhone fits at 4-bit,
+        // so memory, not the ceiling, sets the limit there.
+        let config = EngineConfig(modelDirectory: URL(fileURLWithPath: "/"))
+        let fourBit = ContextBudget.maxTokens(
+            limitBytes: 6 * gib, modelBytes: weights, cacheLimitBytes: 64 << 20, kvBits: 4)
+        #expect(config.contextLength > fourBit)
     }
 
     @Test func kvBytesPerToken() {

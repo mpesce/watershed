@@ -7,9 +7,9 @@ downloaded at runtime.
 - Model: `prism-ml/Bonsai-27B-mlx-1bit` (Qwen3.6‑27B hybrid-attention architecture,
   1.125 bits/weight), text-only (vision tower removed) → 3.92 GiB of weights.
 - Engine: PrismML's fork of `mlx-swift` (1-bit kernels, vendored) + `mlx-swift-lm` 3.32.3.
-- Up to 32K tokens per request, capped automatically to what fits in the memory iOS grants:
-  on iPhone 18 Pro 26,624 tokens with the default 8-bit KV cache, or the full 32K with the
-  app's "Longer context (4-bit KV cache)" setting; the full 32K on an 8 GB iPad. Prompt cache
+- Context sized automatically to what fits in the memory iOS grants (ceiling 64K; the model
+  was trained to 262K): on iPhone 18 Pro 26,624 tokens with the default 8-bit KV cache, or
+  43,008 with the app's "Longer context (4-bit KV cache)" setting. Prompt cache
   reused across requests.
 
 ## API
@@ -48,8 +48,8 @@ curl http://<device-ip>:33327/v1/chat/completions -H 'Content-Type: application/
 
 | Device | Decode | Prompt processing | Notes |
 |---|---|---|---|
-| iPhone 18 Pro | ~20 tok/s | 140–155 tok/s up to 4K, 80–100 tok/s at 8–25K | 6 GiB app limit → 26,624 tokens (8-bit KV) / 32K (4-bit) |
-| iPad Pro 11" M2, 8 GB | 13.6 tok/s | ~36 tok/s | full 32K context |
+| iPhone 18 Pro | ~20 tok/s | 140–155 tok/s up to 4K, 80–100 tok/s at 8–25K | 6 GiB app limit → 26,624 tokens (8-bit KV) / 43,008 (4-bit) |
+| iPad Pro 11" M2, 8 GB | 13.6 tok/s | ~36 tok/s | tested to 32K (8-bit KV) |
 | Mac, M2 Max (CLI) | 35 tok/s | 160–180 tok/s | |
 
 Phone speeds are with the phone cool (thermal state "nominal"/"fair"). Under sustained load
@@ -66,8 +66,9 @@ is 6 GiB there even with the increased-memory-limit entitlement. See `ContextBud
 
 **8-bit vs 4-bit KV cache** (iPhone 18 Pro, 27.2K-token prompt with three facts planted at
 10%, 50% and 85% depth): both recalled all three exactly, at the same speed; peak footprint
-5.73 GiB (8-bit) vs 5.29 GiB (4-bit). 4-bit at 32.3K tokens peaked at 5.47 GiB and also
-recalled all three. 8-bit stays the default as the more precise option; the in-app toggle
+5.73 GiB (8-bit) vs 5.29 GiB (4-bit). 4-bit also recalled all three at 32.3K tokens (peak
+5.47 GiB) and at 41.9K tokens (peak 5.75 GiB of the 6 GiB limit; 8 minutes to process the
+prompt, phone cool). 8-bit stays the default as the more precise option; the in-app toggle
 switches live (the prompt cache is dropped and the context limit recomputed).
 
 ## iOS limitations
