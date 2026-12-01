@@ -23,7 +23,7 @@ public struct EngineConfig: Sendable {
     public var kvBits: Int? = 8
     /// MLX buffer-cache ceiling. Keep small on iOS so freed buffers go back
     /// to the system instead of counting against the app's memory limit.
-    public var mlxCacheLimitBytes = 256 * 1024 * 1024
+    public var mlxCacheLimitBytes = 64 * 1024 * 1024
     /// Run on the CPU instead of the GPU (for measurement only; much slower).
     public var useCPU = false
     /// Tokens per prefill chunk. Smaller chunks lower peak memory (attention
@@ -112,8 +112,10 @@ public actor InferenceEngine {
     public private(set) var state: EngineState = .idle
     /// Context limit actually enforced (≤ config.contextLength); see ContextBudget.
     public private(set) var effectiveContextLength: Int
-    /// Memory headroom iOS reported right after the model loaded (nil elsewhere).
-    public private(set) var availableAfterLoad: Int?
+    /// The app's memory limit as iOS reports it (nil on macOS / Simulator).
+    public private(set) var memoryLimit: Int?
+    /// MLX memory held once the model is loaded (the weights).
+    public private(set) var modelBytes: Int?
     private var container: ModelContainer?
     private let gate = AsyncGate()
     private var paused = false
@@ -171,14 +173,19 @@ public actor InferenceEngine {
     public static let simulatorMessage =
         "The iOS Simulator has no real GPU, so MLX can't run the model here. The server and UI still work; run on an iPhone (or 'My Mac (Designed for iPad)') for inference."
 
+    /// Uses the app's total limit and the weights' size rather than the
+    /// headroom at this instant, which swings by a few hundred MB while
+    /// loading buffers are still being released.
     private func applyMemoryBudget() {
-        guard let available = EngineMemory.appAvailable else { return }
-        availableAfterLoad = available
+        modelBytes = EngineMemory.active
+        guard let limit = EngineMemory.appLimit else { return }
+        memoryLimit = limit
         guard config.capContextToMemory else { return }
         effectiveContextLength = min(
             config.contextLength,
             ContextBudget.maxTokens(
-                availableBytes: available, cacheLimitBytes: config.mlxCacheLimitBytes))
+                limitBytes: limit, modelBytes: EngineMemory.active,
+                cacheLimitBytes: config.mlxCacheLimitBytes, kvBits: config.kvBits))
     }
 
     private var isFailed: Bool {
@@ -652,29 +659,64 @@ actor AsyncGate {
 
 // MARK: - Memory
 
-/// How many context tokens fit in a given amount of free memory.
+/// How many context tokens fit in the memory iOS grants the app.
 ///
-/// Measured with Bonsai-27B 1-bit, 8-bit KV cache quantised from the first
-/// token, 128-token prefill chunks and the prompt cache's linear-attention
-/// snapshot (MLX 0.32, M2 Max): peak MLX memory ≈ weights (3.92 GiB)
-/// + 0.81 GiB + ~39 KB per context token (8.7K tok → 5.05 GiB,
-/// 24.8K tok → 5.63 GiB). Rounded up here for safety.
+/// Calibrated on an iPhone 18 Pro (6 GiB app limit; Bonsai-27B 1-bit, 8-bit
+/// KV cache, 128-token prefill chunks, prompt cache on). Peak footprint
+/// sampled every 50 ms during a request, prompt sizes 2K–25K tokens:
+/// - 256 MiB MLX cache: weights + 832 MiB + 41.2 KiB/token (fit within 0.03 GiB)
+/// - 64 MiB MLX cache: 0.09–0.14 GiB lower (weights + ~728 MiB at 20K)
+/// `fixedOverheadBytes + cacheLimitBytes` covers both; samples can miss
+/// short spikes, which `safetyBytes` absorbs.
 public enum ContextBudget {
-    public static let fixedOverheadBytes = 900 * 1024 * 1024
-    public static let bytesPerToken = 42 * 1024
-    /// Room for everything that isn't MLX (UI, tokenizer, networking) and
-    /// measurement error.
-    public static let safetyBytes = 400 * 1024 * 1024
+    /// Peak footprint beyond the weights and the MLX buffer cache: app and
+    /// Metal overhead, prefill working set, the prompt cache's snapshot of
+    /// the linear-attention state.
+    public static let fixedOverheadBytes = 672 << 20
+    /// Key/value elements stored per token: 16 full-attention layers ×
+    /// (keys + values) × 4 KV heads × 256 dims. (The 48 Gated DeltaNet
+    /// layers have a fixed-size state instead.)
+    public static let kvElementsPerToken = 16 * 2 * 4 * 256
+    /// Per-token working memory besides the KV cache (prefill attention
+    /// scores, grows with context): 41.2 KiB measured − 34 KiB of 8-bit KV.
+    public static let workingBytesPerToken = 8 << 10
+    /// Margin for measurement error and allocation spikes between samples.
+    public static let safetyBytes = 256 << 20
     public static let minimumTokens = 1024
 
-    public static func maxTokens(availableBytes: Int, cacheLimitBytes: Int) -> Int {
-        let usable = availableBytes - fixedOverheadBytes - cacheLimitBytes - safetyBytes
+    /// Bytes per context token for a KV cache quantised to `kvBits`
+    /// (nil = fp16), including MLX's per-group (64) fp16 scale and bias.
+    public static func bytesPerToken(kvBits: Int?) -> Int {
+        let kvBytes =
+            kvBits.map { kvElementsPerToken * $0 / 8 + kvElementsPerToken / 64 * 4 }
+            ?? kvElementsPerToken * 2
+        return kvBytes + workingBytesPerToken
+    }
+
+    /// - Parameters:
+    ///   - limitBytes: the app's memory limit (footprint + available).
+    ///   - modelBytes: MLX memory in use after loading (the weights).
+    public static func maxTokens(
+        limitBytes: Int, modelBytes: Int, cacheLimitBytes: Int, kvBits: Int?
+    ) -> Int {
+        let usable =
+            limitBytes - modelBytes - fixedOverheadBytes - cacheLimitBytes - safetyBytes
         guard usable > 0 else { return minimumTokens }
-        return max(minimumTokens, usable / bytesPerToken / 1024 * 1024)
+        return max(minimumTokens, usable / bytesPerToken(kvBits: kvBits) / 1024 * 1024)
     }
 }
 
 public enum DeviceCapabilities {
+    public static var thermalState: String {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: "nominal"
+        case .fair: "fair"
+        case .serious: "serious"
+        case .critical: "critical"
+        @unknown default: "unknown"
+        }
+    }
+
     /// Whether iOS will grant GPU time to a backgrounded app via a continued
     /// processing task (iOS 26+). nil where the question doesn't apply.
     /// Reported as unavailable on iPhones so far; worth checking per device.
@@ -732,6 +774,14 @@ public enum EngineMemory {
             }
         }
         return result == KERN_SUCCESS ? Int(info.phys_footprint) : nil
+    }
+
+    /// The app's total memory limit (footprint + available): fixed per
+    /// device, e.g. exactly 6 GiB on an iPhone 18 Pro with the
+    /// increased-memory-limit entitlement. nil on macOS and in the Simulator.
+    public static var appLimit: Int? {
+        guard let available = appAvailable, let footprint else { return nil }
+        return available + footprint
     }
 }
 

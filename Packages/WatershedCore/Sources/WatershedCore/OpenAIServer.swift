@@ -107,12 +107,14 @@ public final class OpenAIServer: @unchecked Sendable {
             var configuredContextLength: Int
             var queued: Int
             var backgroundGPU: Bool?
+            /// nominal / fair / serious / critical. Phones throttle the GPU
+            /// hard at "serious" (decode roughly halves).
+            var thermalState: String
             var memory: Memory
             struct Memory: Encodable {
                 var mlxActiveBytes: Int
                 var mlxPeakBytes: Int
                 var appAvailableBytes: Int?
-                var appAvailableAfterLoadBytes: Int?
                 var appFootprintBytes: Int?
                 var appLimitBytes: Int?
                 var peakFootprintBytes: Int
@@ -121,7 +123,6 @@ public final class OpenAIServer: @unchecked Sendable {
                     case mlxActiveBytes = "mlx_active_bytes"
                     case mlxPeakBytes = "mlx_peak_bytes"
                     case appAvailableBytes = "app_available_bytes"
-                    case appAvailableAfterLoadBytes = "app_available_after_load_bytes"
                     case appFootprintBytes = "app_footprint_bytes"
                     case appLimitBytes = "app_limit_bytes"
                     case peakFootprintBytes = "peak_footprint_bytes"
@@ -131,6 +132,7 @@ public final class OpenAIServer: @unchecked Sendable {
             enum CodingKeys: String, CodingKey {
                 case status, model, queued, memory
                 case backgroundGPU = "background_gpu"
+                case thermalState = "thermal_state"
                 case contextLength = "context_length"
                 case configuredContextLength = "configured_context_length"
             }
@@ -155,10 +157,10 @@ public final class OpenAIServer: @unchecked Sendable {
                 configuredContextLength: engine.config.contextLength,
                 queued: await engine.queueDepth,
                 backgroundGPU: DeviceCapabilities.backgroundGPU,
+                thermalState: DeviceCapabilities.thermalState,
                 memory: .init(
                     mlxActiveBytes: EngineMemory.active, mlxPeakBytes: EngineMemory.peak,
                     appAvailableBytes: available,
-                    appAvailableAfterLoadBytes: await engine.availableAfterLoad,
                     appFootprintBytes: footprint, appLimitBytes: limit,
                     peakFootprintBytes: MemoryWatermark.shared.peakFootprintBytes,
                     minAvailableBytes: MemoryWatermark.shared.minAvailableBytes)))

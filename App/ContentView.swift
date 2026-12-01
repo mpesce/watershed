@@ -48,6 +48,7 @@ struct ContentView: View {
                     if let gpu = DeviceCapabilities.backgroundGPU {
                         LabeledContent("Background GPU", value: gpu ? "supported" : "not supported")
                     }
+                    LabeledContent("Thermal state", value: DeviceCapabilities.thermalState)
                     LabeledContent(
                         "App headroom",
                         value: model.availableMemory > 0

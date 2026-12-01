@@ -160,11 +160,11 @@ final class AppModel {
                     + ", MLX memory \(Self.format(bytes: mlxActiveMemory))")
             Task {
                 let context = await engine.effectiveContextLength
-                let headroom = await engine.availableAfterLoad
+                let limit = await engine.memoryLimit
                 effectiveContext = context
-                if let headroom {
+                if let limit {
                     append(
-                        "Headroom after load \(Self.format(bytes: headroom)) → context limit \(context) tokens")
+                        "App memory limit \(Self.format(bytes: limit)) → context limit \(context) tokens")
                 }
             }
         case .failed(let message):

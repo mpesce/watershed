@@ -121,22 +121,36 @@ struct RequestDecodingTests {
 }
 
 struct ContextBudgetTests {
-    let gib = 1024 * 1024 * 1024
-    let cache = 256 * 1024 * 1024
+    let gib = 1 << 30
+    let weights = 4_208_442_376  // MLX memory after loading Bonsai-27B 1-bit
 
-    @Test func tightDeviceGetsSmallButUsableContext() {
-        // ~2 GiB of headroom left after loading the 3.9 GiB weights.
-        let tokens = ContextBudget.maxTokens(availableBytes: 2 * gib, cacheLimitBytes: cache)
-        #expect(tokens >= 4096 && tokens <= 12288)
+    @Test func iPhone18ProFitsAboutTwentySevenThousandTokens() {
+        // Measured: 6 GiB limit; peak ≈ weights + 728 MiB + 41.2 KiB/token (64 MiB cache).
+        let tokens = ContextBudget.maxTokens(
+            limitBytes: 6 * gib, modelBytes: weights, cacheLimitBytes: 64 << 20, kvBits: 8)
+        #expect(tokens >= 26_624 && tokens <= 28_672)
         #expect(tokens % 1024 == 0)
+        // and the predicted peak at that size stays under the limit
+        let peak = weights + (728 << 20) + tokens * 42_189
+        #expect(peak < 6 * gib - (128 << 20))
     }
 
-    @Test func roomyDeviceAllowsFullContext() {
-        let tokens = ContextBudget.maxTokens(availableBytes: 5 * gib, cacheLimitBytes: cache)
+    @Test func fourBitKVFitsFullContextOnIPhone() {
+        let tokens = ContextBudget.maxTokens(
+            limitBytes: 6 * gib, modelBytes: weights, cacheLimitBytes: 64 << 20, kvBits: 4)
         #expect(tokens >= 32_768)
     }
 
+    @Test func kvBytesPerToken() {
+        #expect(ContextBudget.bytesPerToken(kvBits: 8) == 34_816 + 8192)
+        #expect(ContextBudget.bytesPerToken(kvBits: 4) == 18_432 + 8192)
+        #expect(ContextBudget.bytesPerToken(kvBits: nil) == 65_536 + 8192)
+    }
+
     @Test func noHeadroomFallsBackToMinimum() {
-        #expect(ContextBudget.maxTokens(availableBytes: 100, cacheLimitBytes: cache) == 1024)
+        #expect(
+            ContextBudget.maxTokens(
+                limitBytes: 4 * gib, modelBytes: weights, cacheLimitBytes: 64 << 20, kvBits: 8)
+                == 1024)
     }
 }
