@@ -42,7 +42,7 @@ struct ContentView: View {
                     LabeledContent("Context", value: contextDescription)
                     LabeledContent(
                         "KV cache",
-                        value: model.engineConfig.kvBits.map { "\($0)-bit" } ?? "16-bit")
+                        value: model.kvBits.map { "\($0)-bit" } ?? "16-bit")
                     LabeledContent("MLX memory", value: AppModel.format(bytes: model.mlxActiveMemory))
                     LabeledContent("MLX peak", value: AppModel.format(bytes: model.mlxPeakMemory))
                     if let gpu = DeviceCapabilities.backgroundGPU {
@@ -76,6 +76,7 @@ struct ContentView: View {
 
                 Section {
                     Toggle("Keep screen awake", isOn: $model.keepScreenAwake)
+                    Toggle("Longer context (4-bit KV cache)", isOn: $model.fourBitKV)
                     TextField("API key (optional)", text: $model.apiKey)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -84,7 +85,9 @@ struct ContentView: View {
                 } header: {
                     Text("Settings")
                 } footer: {
-                    Text("If an API key is set, clients must send \"Authorization: Bearer <key>\".")
+                    Text(
+                        "4-bit KV fits the full 32K context on iPhone (8-bit fits about 27K), slightly less precise. If an API key is set, clients must send \"Authorization: Bearer <key>\"."
+                    )
                 }
 
                 Section("Log") {

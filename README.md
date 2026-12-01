@@ -7,8 +7,10 @@ downloaded at runtime.
 - Model: `prism-ml/Bonsai-27B-mlx-1bit` (Qwen3.6‑27B hybrid-attention architecture,
   1.125 bits/weight), text-only (vision tower removed) → 3.92 GiB of weights.
 - Engine: PrismML's fork of `mlx-swift` (1-bit kernels, vendored) + `mlx-swift-lm` 3.32.3.
-- Up to 32K tokens per request (capped automatically to what fits in the memory iOS grants);
-  KV cache quantised to 8-bit; prompt cache reused across requests.
+- Up to 32K tokens per request, capped automatically to what fits in the memory iOS grants:
+  on iPhone 18 Pro 26,624 tokens with the default 8-bit KV cache, or the full 32K with the
+  app's "Longer context (4-bit KV cache)" setting; the full 32K on an 8 GB iPad. Prompt cache
+  reused across requests.
 
 ## API
 
@@ -19,7 +21,7 @@ the device itself. Bonjour hostnames work too, e.g. `http://<device-name>.local:
 |---|---|---|
 | GET | `/v1/models` | one model, `bonsai-27b-1bit`, with `max_model_len` |
 | POST | `/v1/chat/completions` | `stream` true/false, `stream_options.include_usage`, `tools`/`tool_calls`, `stop`, `max_tokens`, `temperature`, `top_p`, `top_k`, `min_p`, penalties, `seed` |
-| GET | `/health` | status, effective context length, queue depth, memory, background-GPU support |
+| GET | `/health` | status, effective context length, queue depth, memory (limit, footprint, last request's peak), thermal state, background-GPU support |
 
 - **Thinking:** reasoning is returned separately as `reasoning_content` (message and stream
   deltas). `"reasoning_format":"none"` puts it inline as `<think>…</think>` in `content`;
@@ -46,15 +48,26 @@ curl http://<device-ip>:33327/v1/chat/completions -H 'Content-Type: application/
 
 | Device | Decode | Prompt processing | Notes |
 |---|---|---|---|
-| iPad Pro 11" M2, 8 GB | 13.6 tok/s | ~36 tok/s | 3.9 GB headroom after load → full 32K context allowed |
+| iPhone 18 Pro | ~20 tok/s | 140–155 tok/s up to 4K, 80–100 tok/s at 8–25K | 6 GiB app limit → 26,624 tokens (8-bit KV) / 32K (4-bit) |
+| iPad Pro 11" M2, 8 GB | 13.6 tok/s | ~36 tok/s | full 32K context |
 | Mac, M2 Max (CLI) | 35 tok/s | 160–180 tok/s | |
 
-Prompt cache on the iPad, 2.5K-token conversation: first turn 80 s, follow-up turns 8–15 s.
-PrismML quotes ~11 tok/s decode and ~111 tok/s prompt processing on iPhone 17 Pro Max; A19/A20
-GPUs have matrix units the M2 lacks, so expect much faster prompt processing on iPhone 18 Pro.
+Phone speeds are with the phone cool. After ~20 minutes of continuous long prompts the
+iPhone reached thermal state "serious" and decode dropped to ~11 tok/s (`/health` reports
+`thermal_state`). A 25K-token prompt takes about 5 minutes to process the first time; the
+prompt cache makes follow-up turns cheap (iPad, 2.5K-token conversation: first turn 80 s,
+follow-ups 8–15 s).
 
-Peak MLX memory ≈ 3.92 GiB weights + 0.81 GiB + ~39 KB per context token
-(≈ 5.9 GiB at 32K). See `ContextBudget` in `InferenceEngine.swift`.
+Memory, measured on the iPhone (8-bit KV cache): peak footprint ≈ 3.92 GiB of weights
++ ~0.7–0.8 GiB + 41 KiB per context token, linear from 2K to 25K tokens. iOS's per-app limit
+is 6 GiB there even with the increased-memory-limit entitlement. See `ContextBudget` in
+`InferenceEngine.swift`.
+
+**8-bit vs 4-bit KV cache** (iPhone 18 Pro, 27.2K-token prompt with three facts planted at
+10%, 50% and 85% depth): both recalled all three exactly, at the same speed; peak footprint
+5.73 GiB (8-bit) vs 5.29 GiB (4-bit). 4-bit at 32.3K tokens peaked at 5.47 GiB and also
+recalled all three. 8-bit stays the default as the more precise option; the in-app toggle
+switches live (the prompt cache is dropped and the context limit recomputed).
 
 ## iOS limitations
 
@@ -63,7 +76,7 @@ Peak MLX memory ≈ 3.92 GiB weights + 0.81 GiB + ~39 KB per context token
   requests end, new ones get a 503). Other apps on the *same device* can use it only while
   Watershed is on screen, e.g. on iPad with Split View / Stage Manager. The app and `/health`
   report whether the device supports iOS 26's background-GPU continued-processing tasks
-  (`background_gpu`); so far that's reported as iPad-only.
+  (`background_gpu`): false on both the iPhone 18 Pro and the M2 iPad Pro tested.
 - **No CPU fallback:** the model's linear-attention layers use a GPU-only Metal kernel.
 - **iOS Simulator can't run MLX** (its virtual GPU lacks Metal features MLX needs). The app
   still runs there for UI/networking work and reports the problem. Use a device, or
@@ -99,12 +112,16 @@ Ways to run, fastest loop first:
    <DerivedData>/Build/Products/Release/watershed-cli --model ../../Model/Bonsai-27B-1bit
    ```
    `--prompt "…"` / `--prompt-file F` runs one completion and prints timing and peak memory;
-   also `--context N`, `--kv-bits 8|4|none`, `--prefill-step N`, `--no-prompt-cache`, `--port N`.
+   also `--context N`, `--kv-bits 8|4|none`, `--prefill-step N`, `--no-prompt-cache`, `--port N`,
+   `--temperature T`, and `--then-kv-bits B` (switch KV precision live and run the prompt again).
 2. **iPhone / iPad** — select the device in Xcode and Run. First time: enable Developer Mode on
    the device, then trust the developer profile in Settings → General → VPN & Device
    Management. The first install copies ~4 GB. From the command line:
    `xcrun devicectl device install app --device <UDID> <path>/Release-iphoneos/Watershed.app`
    then `xcrun devicectl device process launch --device <UDID> com.mpesce.watershed`.
+   Launch arguments override engine settings for that launch, e.g.
+   `… process launch --device <UDID> -- com.mpesce.watershed -kvBits 4 -mlxCacheMB 64`
+   (also `-contextLength N`, `-capContext NO`, `-prefillStep N`, `-promptCache NO`).
 3. **iOS Simulator** — UI only (see above).
 
 Unit tests: `cd Packages/WatershedCore && xcodebuild test -scheme WatershedCore-Package -destination 'platform=macOS'`.

@@ -116,6 +116,8 @@ public actor InferenceEngine {
     public private(set) var memoryLimit: Int?
     /// MLX memory held once the model is loaded (the weights).
     public private(set) var modelBytes: Int?
+    /// KV cache precision in use (starts as config.kvBits; see setKVBits).
+    public private(set) var kvBits: Int?
     private var container: ModelContainer?
     private let gate = AsyncGate()
     private var paused = false
@@ -127,6 +129,7 @@ public actor InferenceEngine {
     public init(config: EngineConfig) {
         self.config = config
         self.effectiveContextLength = config.contextLength
+        self.kvBits = config.kvBits
     }
 
     public func setStateObserver(_ observer: @escaping @Sendable (EngineState) -> Void) {
@@ -178,14 +181,30 @@ public actor InferenceEngine {
     /// loading buffers are still being released.
     private func applyMemoryBudget() {
         modelBytes = EngineMemory.active
-        guard let limit = EngineMemory.appLimit else { return }
-        memoryLimit = limit
-        guard config.capContextToMemory else { return }
+        memoryLimit = EngineMemory.appLimit
+        updateContextLimit()
+    }
+
+    private func updateContextLimit() {
+        guard config.capContextToMemory, let memoryLimit, let modelBytes else { return }
         effectiveContextLength = min(
             config.contextLength,
             ContextBudget.maxTokens(
-                limitBytes: limit, modelBytes: EngineMemory.active,
-                cacheLimitBytes: config.mlxCacheLimitBytes, kvBits: config.kvBits))
+                limitBytes: memoryLimit, modelBytes: modelBytes,
+                cacheLimitBytes: config.mlxCacheLimitBytes, kvBits: kvBits))
+    }
+
+    /// Change the KV cache precision for later requests, after any request in
+    /// flight. Drops the prompt cache (its layers use the old precision) and
+    /// recomputes the context limit: on an iPhone 18 Pro, 8-bit fits ~27K
+    /// tokens and 4-bit the full 32K.
+    public func setKVBits(_ bits: Int?) async {
+        guard bits != kvBits else { return }
+        await gate.acquire()
+        kvBits = bits
+        promptCache.clear()
+        updateContextLimit()
+        await gate.release()
     }
 
     private var isFailed: Bool {
@@ -258,7 +277,7 @@ public actor InferenceEngine {
         // Qwen's recommendations for non-thinking mode.
         let parameters = GenerateParameters(
             maxTokens: maxTokens,
-            kvBits: config.kvBits,
+            kvBits: kvBits,
             kvGroupSize: 64,
             temperature: Float(request.temperature ?? 0.7),
             topP: Float(request.topP ?? (thinking ? 0.95 : 0.8)),
@@ -384,7 +403,7 @@ extension InferenceEngine {
         tools: [[String: any Sendable]]?
     ) async throws -> (AsyncStream<Generation>, Int) {
         let useCache = config.promptCaching
-        let kvBits = config.kvBits
+        let kvBits = parameters.kvBits
         let stepSize = config.prefillStepSize
         let box = promptCache
         return try await container.perform { context in
@@ -665,14 +684,15 @@ actor AsyncGate {
 /// KV cache, 128-token prefill chunks, prompt cache on). Peak footprint
 /// sampled every 50 ms during a request, prompt sizes 2K–25K tokens:
 /// - 256 MiB MLX cache: weights + 832 MiB + 41.2 KiB/token (fit within 0.03 GiB)
-/// - 64 MiB MLX cache: 0.09–0.14 GiB lower (weights + ~728 MiB at 20K)
+/// - 64 MiB MLX cache: 0.09–0.14 GiB lower; weights + 730–760 MiB + 41.2 KiB/token
+///   (27.2K tokens peaked at 5.67 and 5.73 GiB in two runs; 4-bit KV: 5.29)
 /// `fixedOverheadBytes + cacheLimitBytes` covers both; samples can miss
 /// short spikes, which `safetyBytes` absorbs.
 public enum ContextBudget {
     /// Peak footprint beyond the weights and the MLX buffer cache: app and
     /// Metal overhead, prefill working set, the prompt cache's snapshot of
     /// the linear-attention state.
-    public static let fixedOverheadBytes = 672 << 20
+    public static let fixedOverheadBytes = 704 << 20
     /// Key/value elements stored per token: 16 full-attention layers ×
     /// (keys + values) × 4 KV heads × 256 dims. (The 48 Gated DeltaNet
     /// layers have a fixed-size state instead.)

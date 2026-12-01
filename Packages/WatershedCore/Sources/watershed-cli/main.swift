@@ -6,8 +6,10 @@ import WatershedCore
 //   watershed-cli --model Model/Bonsai-27B-1bit [--port 33327] [--context 32768]
 //                 [--kv-bits 8|4|none] [--cpu] [--api-key KEY]
 //   watershed-cli --model ... --prompt "Hello" [--no-think] [--max-tokens N]
+//                 [--temperature T] [--then-kv-bits 8|4|none]
 //
 // --prompt runs one completion without starting the server and prints timing.
+// --then-kv-bits switches the KV cache precision live and runs it again.
 
 func usage() -> Never {
     print(
@@ -15,6 +17,7 @@ func usage() -> Never {
         usage: watershed-cli --model <dir> [--port N] [--context N] [--kv-bits 8|4|none]
                              [--cpu] [--api-key KEY]
                              [--prompt TEXT | --prompt-file PATH] [--no-think] [--max-tokens N]
+                             [--temperature T] [--then-kv-bits 8|4|none]
         """)
     exit(2)
 }
@@ -30,6 +33,8 @@ var think = true
 var maxTokens: Int?
 var prefillStep = 512
 var promptCaching = true
+var temperature: Double?
+var thenKVBits: Int??
 
 var args = CommandLine.arguments.dropFirst().makeIterator()
 while let arg = args.next() {
@@ -49,6 +54,10 @@ while let arg = args.next() {
     case "--max-tokens": maxTokens = Int(args.next() ?? "")
     case "--prefill-step": prefillStep = Int(args.next() ?? "") ?? prefillStep
     case "--no-prompt-cache": promptCaching = false
+    case "--temperature": temperature = Double(args.next() ?? "")
+    case "--then-kv-bits":
+        let v = args.next() ?? ""
+        thenKVBits = .some(v == "none" ? nil : Int(v))
     default: usage()
     }
 }
@@ -89,8 +98,19 @@ if let prompt {
             from: JSONSerialization.data(withJSONObject: ["role": "user", "content": prompt]))
     ]
     request.maxTokens = maxTokens
+    request.temperature = temperature
     if !think { request.chatTemplateKwargs = ["enable_thinking": .bool(false)] }
 
+    try await complete(request)
+    if let bits = thenKVBits {
+        await engine.setKVBits(bits)
+        log("KV cache now \(bits.map { "\($0)-bit" } ?? "fp16"), context limit \(await engine.effectiveContextLength)")
+        try await complete(request)
+    }
+    exit(0)
+}
+
+@MainActor func complete(_ request: ChatCompletionRequest) async throws {
     var inReasoning = false
     for try await event in engine.chat(request) {
         switch event {
@@ -116,7 +136,8 @@ if let prompt {
                 String(
                     format: "finish=%@ prompt=%d tok (%.1f tok/s)  completion=%d tok (%.2f tok/s)",
                     s.finishReason, s.usage.promptTokens, s.promptTokensPerSecond,
-                    s.usage.completionTokens, s.tokensPerSecond))
+                    s.usage.completionTokens, s.tokensPerSecond)
+                    + " cached=\(s.usage.cachedTokens ?? 0)")
             log(
                 String(
                     format: "MLX active %.2f GiB, peak %.2f GiB",
@@ -124,7 +145,6 @@ if let prompt {
                     Double(EngineMemory.peak) / 1_073_741_824))
         }
     }
-    exit(0)
 }
 
 let fixedAPIKey = apiKey
@@ -140,7 +160,8 @@ let server = OpenAIServer(
                 String(
                     format: "done: %@, prompt %d tok @ %.1f tok/s, completion %d tok @ %.2f tok/s",
                     s.finishReason, s.usage.promptTokens, s.promptTokensPerSecond,
-                    s.usage.completionTokens, s.tokensPerSecond))
+                    s.usage.completionTokens, s.tokensPerSecond)
+                    + " cached=\(s.usage.cachedTokens ?? 0)")
         case .generationFailed(let e): log("generation failed: \(e)")
         }
     })

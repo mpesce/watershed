@@ -124,15 +124,15 @@ struct ContextBudgetTests {
     let gib = 1 << 30
     let weights = 4_208_442_376  // MLX memory after loading Bonsai-27B 1-bit
 
-    @Test func iPhone18ProFitsAboutTwentySevenThousandTokens() {
-        // Measured: 6 GiB limit; peak ≈ weights + 728 MiB + 41.2 KiB/token (64 MiB cache).
+    @Test func iPhone18ProFitsAboutTwentySixThousandTokens() {
+        // Measured: 6 GiB limit; peak ≈ weights + 760 MiB + 41.2 KiB/token (64 MiB cache).
         let tokens = ContextBudget.maxTokens(
             limitBytes: 6 * gib, modelBytes: weights, cacheLimitBytes: 64 << 20, kvBits: 8)
-        #expect(tokens >= 26_624 && tokens <= 28_672)
+        #expect(tokens >= 25_600 && tokens <= 27_648)
         #expect(tokens % 1024 == 0)
         // and the predicted peak at that size stays under the limit
-        let peak = weights + (728 << 20) + tokens * 42_189
-        #expect(peak < 6 * gib - (128 << 20))
+        let peak = weights + (760 << 20) + tokens * 42_189
+        #expect(peak < 6 * gib - (256 << 20))
     }
 
     @Test func fourBitKVFitsFullContextOnIPhone() {

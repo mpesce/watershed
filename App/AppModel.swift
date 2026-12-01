@@ -45,6 +45,26 @@ final class AppModel {
         didSet { apiKeyBox.set(apiKey) }
     }
 
+    /// 4-bit KV cache: fits the full 32K context on an iPhone (8-bit fits
+    /// ~27K) at a small cost in precision and long-prompt speed. Persisted
+    /// under "kvBits", which makeEngineConfig reads at the next launch.
+    var fourBitKV: Bool {
+        didSet {
+            guard fourBitKV != oldValue else { return }
+            let bits = fourBitKV ? 4 : 8
+            UserDefaults.standard.set(bits, forKey: "kvBits")
+            kvBits = bits
+            let engine = self.engine
+            Task {
+                await engine.setKVBits(bits)
+                let context = await engine.effectiveContextLength
+                effectiveContext = context
+                append("KV cache now \(bits)-bit → context limit \(context) tokens")
+            }
+        }
+    }
+    private(set) var kvBits: Int?
+
     let port = OpenAIServer.defaultPort
     let engineConfig: EngineConfig
     private let engine: InferenceEngine
@@ -61,6 +81,8 @@ final class AppModel {
 
         keepScreenAwake = UserDefaults.standard.object(forKey: "keepScreenAwake") as? Bool ?? true
         apiKey = UserDefaults.standard.string(forKey: "apiKey") ?? ""
+        fourBitKV = engineConfig.kvBits == 4
+        kvBits = engineConfig.kvBits
         apiKeyBox.set(apiKey)
     }
 
