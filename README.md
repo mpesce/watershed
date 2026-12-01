@@ -52,9 +52,10 @@ curl http://<device-ip>:33327/v1/chat/completions -H 'Content-Type: application/
 | iPad Pro 11" M2, 8 GB | 13.6 tok/s | ~36 tok/s | full 32K context |
 | Mac, M2 Max (CLI) | 35 tok/s | 160–180 tok/s | |
 
-Phone speeds are with the phone cool. After ~20 minutes of continuous long prompts the
-iPhone reached thermal state "serious" and decode dropped to ~11 tok/s (`/health` reports
-`thermal_state`). A 25K-token prompt takes about 5 minutes to process the first time; the
+Phone speeds are with the phone cool (thermal state "nominal"/"fair"). Under sustained load
+(while charging) the iPhone reached "serious" within a few minutes, and then decode drops to
+10–12 tok/s and prompt processing to ~85 tok/s; `/health` reports `thermal_state`. The MLX
+buffer cache size (64 vs 256 MB) made no measurable speed difference. A 25K-token prompt takes about 5 minutes to process the first time; the
 prompt cache makes follow-up turns cheap (iPad, 2.5K-token conversation: first turn 80 s,
 follow-ups 8–15 s).
 
